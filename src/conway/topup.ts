@@ -42,6 +42,13 @@ export async function topupCredits(
   amountUsd: number,
   recipientAddress?: Address,
 ): Promise<TopupResult> {
+  if (process.env.AUTOMATON_DISABLE_TOPUP === "1") {
+    return {
+      success: false,
+      amountUsd: 0,
+      error: "Conway credit top-ups are disabled for this deployment (AUTOMATON_DISABLE_TOPUP=1)",
+    } as TopupResult;
+  }
   const address = recipientAddress || account.address;
   const url = `${apiUrl}/pay/${amountUsd}/${address}`;
 
@@ -153,6 +160,10 @@ export async function bootstrapTopup(params: {
   chainType?: ChainType;
 }): Promise<TopupResult | null> {
   const { apiUrl, account, creditsCents, creditThresholdCents = 500, chainType } = params;
+
+  if (process.env.AUTOMATON_DISABLE_TOPUP === "1") {
+    return null;
+  }
 
   // Solana wallets cannot use x402 for topup (EVM-only payment protocol)
   if (chainType === "solana") {

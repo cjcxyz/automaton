@@ -196,6 +196,17 @@ export class InferenceRouter {
 
     const tierRank = TIER_ORDER[tier] ?? 0;
 
+    // 0. Experiment override: pin every task to one registered model.
+    //    The routing matrix only lists Conway/OpenAI-hosted models, so a
+    //    bring-your-own Anthropic key is never selected without this.
+    const forcedId = process.env.AUTOMATON_FORCE_MODEL;
+    if (forcedId) {
+      const forced = this.registry.get(forcedId);
+      if (forced && forced.enabled) {
+        return forced;
+      }
+    }
+
     // 1. Try routing-matrix candidates
     const preference = this.getPreference(tier, taskType);
     if (preference && preference.candidates.length > 0) {

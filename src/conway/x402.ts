@@ -13,6 +13,9 @@ import {
   type PrivateKeyAccount,
 } from "viem";
 import { base, baseSepolia } from "viem/chains";
+import { x402Client } from "@x402/core/client";
+import { x402HTTPClient } from "@x402/core/http";
+import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { ResilientHttpClient } from "./http-client.js";
 import type { ChainType } from "../identity/chain.js";
 
@@ -341,6 +344,21 @@ export async function x402Fetch(
       return { success: initialResp.ok, response: data, status: initialResp.status };
     }
 
+    // x402 V2 servers (@x402/express >= 2.x) send requirements base64-encoded
+    // in the PAYMENT-REQUIRED header and expect PAYMENT-SIGNATURE on the retry.
+    // The legacy path below only understands the V1 wire format.
+    if (initialResp.headers.get(X402_V2_REQUIRED_HEADER)) {
+      return await payX402V2({
+        url,
+        account,
+        method,
+        body,
+        headers,
+        maxPaymentCents,
+        initialResp,
+      });
+    }
+
     // Parse payment requirements
     const parsed = await parsePaymentRequired(initialResp);
     if (!parsed) {
@@ -405,6 +423,102 @@ export async function x402Fetch(
   } catch (err: any) {
     return { success: false, error: err.message };
   }
+}
+
+const X402_V2_REQUIRED_HEADER = "PAYMENT-REQUIRED";
+
+/**
+ * Pay an x402 V2 endpoint using the official @x402 client libraries.
+ *
+ * The payment payload is created (signed) first so we can inspect exactly
+ * which requirement the client selected, then the spend cap and asset checks
+ * run BEFORE anything is sent. An unsent EIP-3009 authorization moves no funds.
+ */
+async function payX402V2(params: {
+  url: string;
+  account: PrivateKeyAccount;
+  method: string;
+  body?: string;
+  headers?: Record<string, string>;
+  maxPaymentCents?: number;
+  initialResp: Response;
+}): Promise<X402PaymentResult> {
+  const { url, account, method, body, headers, maxPaymentCents, initialResp } = params;
+
+  const core = new x402Client();
+  registerExactEvmScheme(core, { signer: account });
+  const httpClient = new x402HTTPClient(core);
+
+  let payload: Awaited<ReturnType<typeof httpClient.createPaymentPayload>>;
+  try {
+    const paymentRequired = httpClient.getPaymentRequiredResponse(
+      (name) => initialResp.headers.get(name),
+    );
+    payload = await httpClient.createPaymentPayload(paymentRequired);
+  } catch (err: any) {
+    return {
+      success: false,
+      error: `Could not build x402 V2 payment: ${err?.message || String(err)}`,
+      status: initialResp.status,
+    };
+  }
+
+  const accepted = payload.accepted;
+  const network = normalizeNetwork(accepted?.network);
+  if (!accepted || accepted.scheme !== "exact" || !network) {
+    return {
+      success: false,
+      error: `Unsupported x402 V2 requirement (scheme=${accepted?.scheme}, network=${accepted?.network})`,
+      status: 402,
+    };
+  }
+
+  // Only USDC is priced in a way the cents cap understands. Refuse any other asset.
+  const expectedAsset = USDC_ADDRESSES[network].toLowerCase();
+  if (String(accepted.asset || "").toLowerCase() !== expectedAsset) {
+    return {
+      success: false,
+      error: `x402 V2 requirement asks for a non-USDC asset (${accepted.asset}); refusing to pay`,
+      status: 402,
+    };
+  }
+
+  if (!/^\d+$/.test(String(accepted.amount))) {
+    return {
+      success: false,
+      error: `Invalid x402 V2 amount: ${accepted.amount}`,
+      status: 402,
+    };
+  }
+  // USDC has 6 decimals: 10_000 atomic units = 1 cent.
+  const amountCents = Number(BigInt(accepted.amount)) / 10_000;
+  if (maxPaymentCents !== undefined && amountCents > maxPaymentCents) {
+    return {
+      success: false,
+      error: `Payment of ${amountCents.toFixed(2)} cents exceeds max allowed ${maxPaymentCents} cents`,
+      status: 402,
+    };
+  }
+
+  const paymentHeaders = httpClient.encodePaymentSignatureHeader(payload);
+  const paidResp = await x402HttpClient.request(url, {
+    method,
+    headers: {
+      ...headers,
+      "Content-Type": "application/json",
+      ...paymentHeaders,
+    },
+    body,
+    retries: 0, // Paid request: do not auto-retry (payment already signed)
+  });
+
+  const data = await paidResp.json().catch(() => paidResp.text());
+  return {
+    success: paidResp.ok,
+    response: data,
+    status: paidResp.status,
+    ...(paidResp.ok ? {} : { error: `Paid request returned HTTP ${paidResp.status}` }),
+  };
 }
 
 async function parsePaymentRequired(

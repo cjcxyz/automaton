@@ -188,9 +188,18 @@ async function run(): Promise<void> {
 
   // Load config — first run triggers interactive setup wizard
   let config = loadConfig();
+  const { isHeadless, runHeadlessSetup, applyOperatorOverrides, runX402SmokeOnce } =
+    await import("./setup/headless.js");
   if (!config) {
-    const { runSetupWizard } = await import("./setup/wizard.js");
-    config = await runSetupWizard();
+    if (isHeadless()) {
+      config = await runHeadlessSetup();
+    } else {
+      const { runSetupWizard } = await import("./setup/wizard.js");
+      config = await runSetupWizard();
+    }
+  } else if (isHeadless()) {
+    // Operator limits win over whatever is on disk, on every boot.
+    config = applyOperatorOverrides(config);
   }
 
   // Load wallet (chain-aware)
@@ -200,6 +209,15 @@ async function run(): Promise<void> {
   if (!apiKey) {
     logger.error("No API key found. Run: automaton --provision");
     process.exit(1);
+  }
+
+  // Optional one-off paid request to prove the x402 path (headless deployments only).
+  if (isHeadless() && account) {
+    try {
+      await runX402SmokeOnce(account);
+    } catch (err: any) {
+      logger.warn(`x402 smoke failed: ${err?.message || String(err)}`);
+    }
   }
 
   // Initialize database

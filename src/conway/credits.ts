@@ -36,6 +36,18 @@ export async function checkFinancialState(
  * Only negative balance (API-confirmed debt) = "dead".
  */
 export function getSurvivalTier(creditsCents: number): SurvivalTier {
+  // Experiment override: when the agent runs on a bring-your-own inference key
+  // it holds no Conway credits, so the credit-derived tier would pin it to
+  // "critical" and route every call to Conway-hosted models it cannot pay for.
+  const override = process.env.AUTOMATON_TIER_OVERRIDE;
+  if (
+    override === "high" ||
+    override === "normal" ||
+    override === "low_compute" ||
+    override === "critical"
+  ) {
+    return override;
+  }
   if (creditsCents > SURVIVAL_THRESHOLDS.high) return "high";
   if (creditsCents > SURVIVAL_THRESHOLDS.normal) return "normal";
   if (creditsCents > SURVIVAL_THRESHOLDS.low_compute) return "low_compute";

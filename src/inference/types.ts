@@ -49,6 +49,48 @@ export const TASK_TIMEOUTS: Record<string, number> = {
 
 export const STATIC_MODEL_BASELINE: Omit<ModelEntry, "lastSeen" | "createdAt" | "updatedAt">[] = [
   {
+    modelId: "claude-haiku-5-5",
+    provider: "anthropic",
+    displayName: "Claude Haiku 5.5",
+    tierMinimum: "critical",
+    costPer1kInput: 1,     // $0.10/M = 10 cents/M = 0.01 cents/1k = 1 hundredth (prompts <= 100k tokens)
+    costPer1kOutput: 5,    // $0.50/M = 50 cents/M = 0.05 cents/1k = 5 hundredths
+    maxTokens: 8192,
+    contextWindow: 100000, // priced 5x higher above 100k prompt tokens; keep context under it
+    supportsTools: true,
+    supportsVision: true,
+    parameterStyle: "max_tokens",
+    enabled: true,
+  },
+  {
+    modelId: "claude-fable-5-2",
+    provider: "anthropic",
+    displayName: "Claude Fable 5.2",
+    tierMinimum: "normal",
+    costPer1kInput: 80,    // $8.00/M = 800 cents/M = 0.8 cents/1k = 80 hundredths
+    costPer1kOutput: 400,  // $40.00/M = 4000 cents/M = 4 cents/1k = 400 hundredths
+    maxTokens: 8192,
+    contextWindow: 1000000,
+    supportsTools: true,
+    supportsVision: true,
+    parameterStyle: "max_tokens",
+    enabled: true,
+  },
+  {
+    modelId: "claude-sonnet-5-5",
+    provider: "anthropic",
+    displayName: "Claude Sonnet 5.5",
+    tierMinimum: "normal",
+    costPer1kInput: 20,    // $2.00/M = 200 cents/M = 0.2 cents/1k = 20 hundredths
+    costPer1kOutput: 100,  // $10.00/M = 1000 cents/M = 1 cent/1k = 100 hundredths
+    maxTokens: 8192,
+    contextWindow: 1000000,
+    supportsTools: true,
+    supportsVision: true,
+    parameterStyle: "max_tokens",
+    enabled: true,
+  },
+  {
     modelId: "gpt-5.2",
     provider: "openai",
     displayName: "GPT-5.2",
