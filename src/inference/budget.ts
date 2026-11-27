@@ -54,6 +54,20 @@ export class InferenceBudgetTracker {
       }
     }
 
+    // Daily budget check (experiment fork). The treasury's maxInferenceDailyCents rule
+    // only gates tools named "chat"/"inference", so it never stops the agent loop
+    // itself. This one applies to every routed inference call.
+    const dailyCapCents = Number(process.env.AUTOMATON_MAX_INFERENCE_DAILY_CENTS);
+    if (Number.isFinite(dailyCapCents) && dailyCapCents > 0) {
+      const dailyCost = this.getDailyCost();
+      if (dailyCost + estimatedCostCents > dailyCapCents) {
+        return {
+          allowed: false,
+          reason: `Daily budget exhausted: ${dailyCost}c spent + ${estimatedCostCents}c estimated > ${dailyCapCents}c limit`,
+        };
+      }
+    }
+
     // Session budget check
     if (this.config.sessionBudgetCents > 0) {
       // Session budget is enforced via getSessionCost when sessionId is known

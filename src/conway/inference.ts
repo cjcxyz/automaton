@@ -289,16 +289,32 @@ async function chatViaAnthropic(params: {
     body.system = transformed.system;
   }
 
-  if (params.temperature !== undefined) {
+  // Fable/Mythos and Opus 5.5 always think adaptively: sampling parameters must be
+  // omitted, thinking tokens count against max_tokens, and depth is set by effort.
+  const alwaysThinks = /^claude-(fable|mythos|opus-5-5)/i.test(params.model);
+
+  if (params.temperature !== undefined && !alwaysThinks) {
     body.temperature = params.temperature;
   }
 
+  if (alwaysThinks) {
+    body.max_tokens = Math.max(Number(params.tokenLimit) || 0, 8000);
+    const effort = (process.env.AUTOMATON_ANTHROPIC_EFFORT || "low").trim();
+    if (["low", "medium", "high", "xhigh", "max"].includes(effort)) {
+      body.output_config = { effort };
+    }
+  }
+
   if (params.tools && params.tools.length > 0) {
-    body.tools = params.tools.map((tool) => ({
+    const anthropicTools: Array<Record<string, unknown>> = params.tools.map((tool) => ({
       name: tool.function.name,
       description: tool.function.description,
       input_schema: tool.function.parameters,
     }));
+    // The tool list is identical on every turn and is most of the prompt, so cache it.
+    // (The system prompt changes each turn and sits after tools in the cache prefix.)
+    anthropicTools[anthropicTools.length - 1].cache_control = { type: "ephemeral" };
+    body.tools = anthropicTools;
     body.tool_choice = { type: "auto" };
   }
 
@@ -344,7 +360,14 @@ async function chatViaAnthropic(params: {
     throw new Error("No completion content returned from anthropic inference");
   }
 
-  const promptTokens = data.usage?.input_tokens || 0;
+  // With prompt caching, input_tokens excludes cached tokens. Fold them back in at
+  // their billed weight (writes 1.25x, reads counted at 0.1x, which overstates Fable's
+  // 0.025x) so the budget tracker does not under-count spend.
+  const promptTokens = Math.ceil(
+    (data.usage?.input_tokens || 0) +
+      (data.usage?.cache_creation_input_tokens || 0) * 1.25 +
+      (data.usage?.cache_read_input_tokens || 0) * 0.1,
+  );
   const completionTokens = data.usage?.output_tokens || 0;
   const usage: TokenUsage = {
     promptTokens,
